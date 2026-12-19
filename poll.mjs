@@ -83,12 +83,50 @@ async function send(token, story) {
   if (!res.ok) throw await failure('FCM', res);
 }
 
+const VERSES = JSON.parse(readFileSync(new URL('./verses.json', import.meta.url), 'utf8'));
+const TZ = 'Indian/Antananarivo';
+const VERSE_FROM_HOUR = 5;
+const VERSE_UNTIL_HOUR = 11;
+
+function localNow() {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+  const get = (type) => Number(parts.find((p) => p.type === type).value);
+  const y = get('year'), m = get('month'), d = get('day'), h = get('hour');
+  return { y, m, d, h, key: `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` };
+}
+
+function verseOfDay(now) {
+  const n = Math.floor(Date.UTC(now.y, now.m - 1, now.d) / 86400000);
+  return VERSES[((n % VERSES.length) + VERSES.length) % VERSES.length];
+}
+
+async function sendVerse(token, verse) {
+  const res = await fetch(`https://fcm.googleapis.com/v1/projects/${project}/messages:send`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: {
+      topic: 'verset',
+      notification: { title: verse.ref, body: `${verse.head}. ${verse.body}` },
+      data: { type: 'verset' },
+      android: { priority: 'HIGH', ttl: '21600s', notification: { channel_id: 'verset', tag: 'verset' } },
+      apns: { headers: { 'apns-priority': '10' }, payload: { aps: { sound: 'default' } } },
+    } }),
+  });
+  if (!res.ok) throw await failure('FCM verset', res);
+}
+
 const mode = process.argv[2] || 'poll';
 const token = await accessToken();
 
 if (mode === 'test') {
   await send(token, { id: 'test', title: 'Fitsapana: mandeha ny notification' });
   console.log('test: voalefa');
+  process.exit(0);
+}
+
+if (mode === 'verse') {
+  await sendVerse(token, verseOfDay(localNow()));
+  console.log('verset: voalefa (fitsapana)');
   process.exit(0);
 }
 
@@ -112,6 +150,16 @@ for (const item of fresh) {
   state.seen.push(item.id);
 }
 state.seen = state.seen.slice(-SEEN_LIMIT);
+const nowLocal = localNow();
+if (nowLocal.h >= VERSE_FROM_HOUR && nowLocal.h < VERSE_UNTIL_HOUR && state.lastVerse !== nowLocal.key) {
+  try {
+    await sendVerse(token, verseOfDay(nowLocal));
+    state.lastVerse = nowLocal.key;
+    console.log('verset: voalefa');
+  } catch (e) {
+    problem = problem || e;
+  }
+}
 const age = (Date.parse(today) - Date.parse(state.touched || today)) / 86400000;
 if (fresh.length || age >= KEEPALIVE_DAYS) state.touched = today;
 writeFileSync(STATE, JSON.stringify(state, null, 1) + '\n');

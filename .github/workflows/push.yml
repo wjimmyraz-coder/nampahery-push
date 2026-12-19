@@ -1,0 +1,36 @@
+name: push
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      test:
+        description: 'Alefa ny notification fitsapana'
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: nampahery-push
+  cancel-in-progress: false
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Poll
+        env:
+          SA_KEY: ${{ secrets.SA_KEY }}
+        run: node poll.mjs ${{ inputs.test && 'test' || 'poll' }}
+      - name: Save state
+        if: always()
+        run: |
+          if ! git diff --quiet -- state.json || [ -n "$(git ls-files --others --exclude-standard -- state.json)" ]; then
+            git config user.name "nampahery-push"
+            git config user.email "push@users.noreply.github.com"
+            git add state.json
+            git commit -q -m "state"
+            git pull --rebase -q || true
+            git push -q
+          fi

@@ -1,0 +1,4 @@
+node_modules/
+*.json.key
+*key*.json
+!state.json
